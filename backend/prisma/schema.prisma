@@ -1,0 +1,275 @@
+// CareerPilot AI - Database Schema
+// PostgreSQL via Prisma ORM
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// AUTH & USERS
+// ─────────────────────────────────────────────
+
+enum Role {
+  STUDENT
+  ADMIN
+}
+
+model User {
+  id                String    @id @default(uuid())
+  email             String    @unique
+  passwordHash      String?   // null if user signed up via Google only
+  name              String
+  avatarUrl         String?
+  role              Role      @default(STUDENT)
+
+  googleId          String?   @unique
+  isEmailVerified   Boolean   @default(false)
+  emailVerifyToken  String?
+  emailVerifyExpiry DateTime?
+
+  resetToken        String?
+  resetTokenExpiry  DateTime?
+
+  refreshTokens     RefreshToken[]
+
+  resumes           Resume[]
+  applications      Application[]
+  bookmarks         Bookmark[]
+  mentorChats       MentorChat[]
+  codingStats       CodingStats?
+  skillRoadmaps     SkillRoadmap[]
+  reports           Report[]       @relation("ReportedBy")
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([email])
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// ─────────────────────────────────────────────
+// RESUME ANALYZER + BUILDER
+// ─────────────────────────────────────────────
+
+model Resume {
+  id            String   @id @default(uuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  fileName      String
+  fileUrl       String   // Cloudinary URL
+  rawText       String?  // extracted text from PDF
+
+  atsScore      Int?
+  missingSkills String[]
+  grammarIssues Json?    // [{ message, offset, length, suggestion }]
+  keywords      String[]
+  suggestions   String[]
+
+  views         Int      @default(0)
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model GeneratedContent {
+  id        String   @id @default(uuid())
+  userId    String
+  type      String   // "summary" | "experience_bullet" | "skills" | "cover_letter"
+  input     Json
+  output    String
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// ─────────────────────────────────────────────
+// INTERNSHIP FINDER
+// ─────────────────────────────────────────────
+
+enum WorkMode {
+  REMOTE
+  HYBRID
+  ONSITE
+}
+
+model Internship {
+  id          String   @id @default(uuid())
+  title       String
+  company     String
+  location    String
+  workMode    WorkMode
+  skills      String[]
+  salaryMin   Int?
+  salaryMax   Int?
+  description String
+  applyUrl    String
+  postedAt    DateTime @default(now())
+  isActive    Boolean  @default(true)
+
+  applications Application[]
+  bookmarks    Bookmark[]
+
+  @@index([title])
+  @@index([location])
+}
+
+model Bookmark {
+  id           String     @id @default(uuid())
+  userId       String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  internshipId String
+  internship   Internship @relation(fields: [internshipId], references: [id], onDelete: Cascade)
+  createdAt    DateTime   @default(now())
+
+  @@unique([userId, internshipId])
+}
+
+// ─────────────────────────────────────────────
+// APPLICATION TRACKER (Kanban)
+// ─────────────────────────────────────────────
+
+enum ApplicationStage {
+  APPLIED
+  ASSESSMENT
+  INTERVIEW
+  OFFER
+  REJECTED
+}
+
+model Application {
+  id           String           @id @default(uuid())
+  userId       String
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  internshipId String?
+  internship   Internship?      @relation(fields: [internshipId], references: [id])
+
+  companyName  String
+  roleTitle    String
+  stage        ApplicationStage @default(APPLIED)
+  notes        String?
+  appliedAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  stageHistory StageEvent[]
+
+  @@index([userId])
+  @@index([stage])
+}
+
+model StageEvent {
+  id            String           @id @default(uuid())
+  applicationId String
+  application   Application      @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  stage         ApplicationStage
+  changedAt     DateTime         @default(now())
+}
+
+// ─────────────────────────────────────────────
+// INTERVIEW PREP
+// ─────────────────────────────────────────────
+
+enum QuestionCategory {
+  DSA
+  SQL
+  SYSTEM_DESIGN
+  BEHAVIORAL
+}
+
+model Question {
+  id         String           @id @default(uuid())
+  category   QuestionCategory
+  title      String
+  prompt     String
+  difficulty String           // Easy | Medium | Hard
+  tags       String[]
+  attempts   Attempt[]
+}
+
+model Attempt {
+  id         String   @id @default(uuid())
+  userId     String
+  questionId String
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  status     String   // "solved" | "attempted" | "skipped"
+  notes      String?
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+}
+
+model MentorChat {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      String   // "user" | "assistant"
+  content   String
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// ─────────────────────────────────────────────
+// CODING TRACKER
+// ─────────────────────────────────────────────
+
+model CodingStats {
+  id              String   @id @default(uuid())
+  userId          String   @unique
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  leetcodeHandle  String?
+  githubHandle    String?
+  problemsSolved  Int      @default(0)
+  currentStreak   Int      @default(0)
+  longestStreak   Int      @default(0)
+  heatmap         Json?    // { "2026-06-25": 3, ... }
+  lastSyncedAt    DateTime?
+}
+
+// ─────────────────────────────────────────────
+// SKILL ROADMAP
+// ─────────────────────────────────────────────
+
+model SkillRoadmap {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  targetRole String
+  steps     Json     // [{ skill, status, order }]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+// ─────────────────────────────────────────────
+// ADMIN / MODERATION
+// ─────────────────────────────────────────────
+
+model Report {
+  id          String   @id @default(uuid())
+  reportedBy  String
+  reporter    User     @relation("ReportedBy", fields: [reportedBy], references: [id], onDelete: Cascade)
+  targetType  String   // "internship" | "user" | "content"
+  targetId    String
+  reason      String
+  status      String   @default("open") // open | reviewed | dismissed
+  createdAt   DateTime @default(now())
+}
